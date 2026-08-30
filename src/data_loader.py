@@ -4,6 +4,7 @@ statistical analysis lives in transforms.py.
 Data source: raw GitHub CSV (no auth required), auto-fetched on first run
 and disk-cached, so the deployed Streamlit app works without committing data.
 """
+
 import io
 import urllib.request
 from pathlib import Path
@@ -33,9 +34,8 @@ def clean_ab_data(df: pd.DataFrame) -> pd.DataFrame:
     df = df.dropna(subset=["timestamp", "group", "converted"])
 
     # Drop mismatches: control must see old_page, treatment must see new_page.
-    valid_assignment = (
-        ((df["group"] == "control") & (df["landing_page"] == "old_page"))
-        | ((df["group"] == "treatment") & (df["landing_page"] == "new_page"))
+    valid_assignment = ((df["group"] == "control") & (df["landing_page"] == "old_page")) | (
+        (df["group"] == "treatment") & (df["landing_page"] == "new_page")
     )
     df = df[valid_assignment]
 

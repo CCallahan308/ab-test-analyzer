@@ -1,4 +1,5 @@
 """Tests for the A/B test data loader — cleanup + derived segments."""
+
 import pandas as pd
 
 from src.data_loader import clean_ab_data, derive_segments, load_clean_data

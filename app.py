@@ -5,6 +5,7 @@ Business question: 'Did the variant actually move the metric — and for whom?'
 Thin wiring: loads cleaned data, runs stats, segments, and decision engine.
 All math lives in src/transforms.py, src/segments.py, src/decision.py.
 """
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -98,12 +99,17 @@ def render_setup(df, summary, srm):
         eyebrow="Section 1",
         subtitle="What was tested, on whom, and was the allocation clean?",
     )
-    kpi_band([
-        {"label": "Control users", "value": f"{summary['control_n']:,}"},
-        {"label": "Treatment users", "value": f"{summary['treatment_n']:,}"},
-        {"label": "Test duration", "value": f"{(df['timestamp'].max() - df['timestamp'].min()).days} days"},
-        {"label": "Primary metric", "value": "Conversion rate"},
-    ])
+    kpi_band(
+        [
+            {"label": "Control users", "value": f"{summary['control_n']:,}"},
+            {"label": "Treatment users", "value": f"{summary['treatment_n']:,}"},
+            {
+                "label": "Test duration",
+                "value": f"{(df['timestamp'].max() - df['timestamp'].min()).days} days",
+            },
+            {"label": "Primary metric", "value": "Conversion rate"},
+        ]
+    )
 
     # SRM callout — tone depends on whether mismatch detected.
     tone = "bad" if srm["has_srm"] else "good"
@@ -144,40 +150,51 @@ def render_results(summary, stats, decision, alpha):
     )
 
     # Headline KPIs.
-    kpi_band([
-        {"label": "Control CR", "value": f"{summary['control_cr']:.2%}"},
-        {"label": "Treatment CR", "value": f"{summary['treatment_cr']:.2%}"},
-        {
-            "label": "Absolute lift",
-            "value": f"{stats['absolute_lift']:+.4f}",
-            "context": f"{stats['relative_lift']:+.1%} relative",
-        },
-        {
-            "label": "p-value",
-            "value": f"{stats['p_value']:.4f}",
-            "context": "significant" if stats["p_value"] < alpha else "not significant",
-        },
-        {"label": "Statistical power", "value": f"{stats['power']:.0%}"},
-        {"label": "Cohen's h (effect)", "value": f"{stats['cohens_h']:.3f}"},
-    ])
+    kpi_band(
+        [
+            {"label": "Control CR", "value": f"{summary['control_cr']:.2%}"},
+            {"label": "Treatment CR", "value": f"{summary['treatment_cr']:.2%}"},
+            {
+                "label": "Absolute lift",
+                "value": f"{stats['absolute_lift']:+.4f}",
+                "context": f"{stats['relative_lift']:+.1%} relative",
+            },
+            {
+                "label": "p-value",
+                "value": f"{stats['p_value']:.4f}",
+                "context": "significant" if stats["p_value"] < alpha else "not significant",
+            },
+            {"label": "Statistical power", "value": f"{stats['power']:.0%}"},
+            {"label": "Cohen's h (effect)", "value": f"{stats['cohens_h']:.3f}"},
+        ]
+    )
 
     # CI visualization — does the lift interval cross zero?
     section_header("Confidence interval on the lift", eyebrow="Visualization")
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=[stats["ci_lower"], stats["ci_upper"]],
-        y=[0, 0],
-        mode="lines+markers",
-        line=dict(color=config.PRIMARY, width=4),
-        marker=dict(size=12),
-        name="95% CI",
-    ))
-    fig.add_trace(go.Scatter(
-        x=[stats["absolute_lift"]], y=[0],
-        mode="markers",
-        marker=dict(size=16, color=config.NEGATIVE if stats["absolute_lift"] < 0 else config.POSITIVE, symbol="diamond"),
-        name="Observed lift",
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=[stats["ci_lower"], stats["ci_upper"]],
+            y=[0, 0],
+            mode="lines+markers",
+            line=dict(color=config.PRIMARY, width=4),
+            marker=dict(size=12),
+            name="95% CI",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=[stats["absolute_lift"]],
+            y=[0],
+            mode="markers",
+            marker=dict(
+                size=16,
+                color=config.NEGATIVE if stats["absolute_lift"] < 0 else config.POSITIVE,
+                symbol="diamond",
+            ),
+            name="Observed lift",
+        )
+    )
     fig.add_vline(x=0, line_dash="dash", line_color=config.NEUTRAL)
     fig.update_layout(
         xaxis_title="Lift (treatment − control)",
@@ -197,8 +214,9 @@ def render_results(summary, stats, decision, alpha):
         )
     else:
         sign = "positive" if stats["ci_lower"] > 0 else "negative"
+        ci_range = f"[{stats['ci_lower']:+.4f}, {stats['ci_upper']:+.4f}]"
         insight(
-            f"The 95% CI **[{stats['ci_lower']:+.4f}, {stats['ci_upper']:+.4f}] is entirely {sign}** — "
+            f"The 95% CI **{ci_range} is entirely {sign}** — "
             f"we can rule out a zero effect at α={alpha}.",
             tone="good" if sign == "positive" else "bad",
         )
@@ -220,18 +238,22 @@ def render_segments(df, alpha):
 
     # Grouped bar: control CR vs treatment CR per segment.
     fig = go.Figure()
-    fig.add_trace(go.Bar(
-        name="Control CR",
-        x=seg_df["segment"].astype(str),
-        y=seg_df["control_cr"],
-        marker_color=config.NEUTRAL,
-    ))
-    fig.add_trace(go.Bar(
-        name="Treatment CR",
-        x=seg_df["segment"].astype(str),
-        y=seg_df["treatment_cr"],
-        marker_color=config.PRIMARY,
-    ))
+    fig.add_trace(
+        go.Bar(
+            name="Control CR",
+            x=seg_df["segment"].astype(str),
+            y=seg_df["control_cr"],
+            marker_color=config.NEUTRAL,
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            name="Treatment CR",
+            x=seg_df["segment"].astype(str),
+            y=seg_df["treatment_cr"],
+            marker_color=config.PRIMARY,
+        )
+    )
     fig.update_layout(barmode="group", yaxis_title="Conversion rate", yaxis_tickformat=".1%")
     fig = style_fig(fig, height=360, pct_y=False, show_legend=True)
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
@@ -248,7 +270,6 @@ def render_segments(df, alpha):
             tone="info",
         )
     else:
-        direction = "positive" if best["absolute_lift"] > 0 else "negative"
         insight(
             f"The effect is **directionally consistent** across segments "
             f"(range {worst['absolute_lift']:+.4f} to {best['absolute_lift']:+.4f}). "
@@ -264,25 +285,66 @@ def render_methodology(stats):
         subtitle="The choices behind every number, and how to read each outcome.",
     )
     section_header("Decision framework", eyebrow="The 5 outcome archetypes")
-    def_list([
-        ("**Ship it**", "p<α, lift>0, power≥80%. Strong evidence of a real positive effect. Ship."),
-        ("**Promising (underpowered)**", "p<α, lift>0, power<80%. Apparent lift but not enough traffic — collect more data."),
-        ("**Null — no difference**", "p≥α, power≥80%. Adequately powered, no detectable difference. The hypothesis was wrong — iterate."),
-        ("**Inconclusive**", "p≥α, power<80%. Couldn't detect an effect either way. Rerun with more traffic."),
-        ("**Don't ship**", "p<α, lift<0. Strong evidence the variant is worse. Kill it."),
-    ])
+    def_list(
+        [
+            (
+                "**Ship it**",
+                "p<α, lift>0, power≥80%. Strong evidence of a real positive effect. Ship.",
+            ),
+            (
+                "**Promising (underpowered)**",
+                "p<α, lift>0, power<80%. Apparent lift but not enough traffic — collect more data.",
+            ),
+            (
+                "**Null — no difference**",
+                "p≥α, power≥80%. Adequately powered, no detectable difference. Iterate.",
+            ),
+            (
+                "**Inconclusive**",
+                "p≥α, power<80%. Couldn't detect an effect either way. Rerun with more traffic.",
+            ),
+            ("**Don't ship**", "p<α, lift<0. Strong evidence the variant is worse. Kill it."),
+        ]
+    )
 
     section_header("Choices made for this analysis", eyebrow="Decision log")
-    def_list([
-        ("Two-proportion z-test (two-sided)", "Standard for binary conversion A/B tests. Two-sided is more conservative than one-sided."),
-        ("Wald CI on the difference", "Confidence interval on (treatment_CR − control_CR). Crosses zero ⇒ can't rule out no effect."),
-        ("Cohen's h effect size", "Standard effect-size measure for proportions — independent of sample size, so comparable across experiments."),
-        ("Power at observed effect", "Probability we'd have detected the observed effect at this sample size. <80% means underpowered."),
-        ("MDE (minimum detectable effect)", f"The smallest effect size this experiment could detect at α=0.05 / 80% power: h={stats['mde']:.3f}."),
-        ("SRM check (chi-square, p<0.001)", "Stricter threshold than the usual 0.05 because SRM tests have huge power at scale."),
-        ("First-exposure dedup + mismatch drop", "A user can only be in one arm; group/landing_page mismatches are data bugs."),
-        ("Derived segments", "Source data lacked device/country/returning. Derived weekday/weekend + business/off-hours from exposure time — an honest analyst move, surfaced in the data callout."),
-    ])
+    def_list(
+        [
+            (
+                "Two-proportion z-test (two-sided)",
+                "Standard for binary conversion A/B tests. Two-sided is conservative.",
+            ),
+            (
+                "Wald CI on the difference",
+                "CI on (treatment_CR − control_CR). Crosses zero ⇒ can't rule out no effect.",
+            ),
+            (
+                "Cohen's h effect size",
+                "Effect-size measure for proportions — sample-size-independent.",
+            ),
+            (
+                "Power at observed effect",
+                "Probability we'd detect the observed effect at this n. <80% = underpowered.",
+            ),
+            (
+                "MDE (minimum detectable effect)",
+                f"Smallest detectable effect at α=0.05/80% power: h={stats['mde']:.3f}.",
+            ),
+            (
+                "SRM check (chi-square, p<0.001)",
+                "Stricter than 0.05 — SRM tests have huge power at scale.",
+            ),
+            (
+                "First-exposure dedup + mismatch drop",
+                "A user can only be in one arm; mismatches are data bugs.",
+            ),
+            (
+                "Derived segments",
+                "Source lacked device/country. Derived weekday/weekend + "
+                "business/off-hours from exposure time — surfaced in the data callout.",
+            ),
+        ]
+    )
 
 
 if __name__ == "__main__":

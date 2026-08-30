@@ -4,18 +4,15 @@ Every test asserts against HAND-COMPUTED or library-verified reference
 values — not just 'isn't None'. This is the module where mistakes are most
 embarrassing, so the tests are deliberately rigorous.
 """
-import math
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from src.transforms import (
     conversion_summary,
-    statistical_results,
     srm_check,
+    statistical_results,
 )
-
 
 # ---- reference values, computed with statsmodels (verified above) ----
 # control: 10/100 conv; treatment: 20/100 conv

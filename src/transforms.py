@@ -13,6 +13,9 @@ Key methodology:
   the chosen alpha + 80% power.
 - SRM: chi-square goodness-of-fit against the expected 50/50 split.
 """
+
+import math
+
 import numpy as np
 import pandas as pd
 from scipy import stats as scipy_stats
@@ -68,9 +71,13 @@ def statistical_results(df: pd.DataFrame, alpha: float = 0.05) -> dict:
     # Wald CI on the difference (treatment − control).
     try:
         ci_lo, ci_hi = confint_proportions_2indep(
-            s["treatment_conversions"], s["treatment_n"],
-            s["control_conversions"], s["control_n"],
-            compare="diff", method="wald", alpha=alpha,
+            s["treatment_conversions"],
+            s["treatment_n"],
+            s["control_conversions"],
+            s["control_n"],
+            compare="diff",
+            method="wald",
+            alpha=alpha,
         )
     except Exception:
         # Fall back to manual Wald if the statsmodels version differs.
@@ -92,8 +99,11 @@ def statistical_results(df: pd.DataFrame, alpha: float = 0.05) -> dict:
 
     # MDE: smallest Cohen's h detectable at 80% power with this n.
     mde_h = NormalIndPower().solve_power(
-        effect_size=None, nobs1=s["treatment_n"], alpha=alpha,
-        power=DEFAULT_POWER_TARGET, ratio=s["control_n"] / s["treatment_n"],
+        effect_size=None,
+        nobs1=s["treatment_n"],
+        alpha=alpha,
+        power=DEFAULT_POWER_TARGET,
+        ratio=s["control_n"] / s["treatment_n"],
     )
 
     return {
