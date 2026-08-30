@@ -1,7 +1,8 @@
-"""Tests for segmented uplift analysis."""
+"""Tests for segmented uplift analysis (exploratory, Holm-corrected)."""
 
 import pandas as pd
 import pytest
+from statsmodels.stats.multitest import multipletests
 
 from src.segments import segmented_uplift
 
@@ -56,6 +57,47 @@ def test_segmented_uplift_includes_ci_columns():
     assert "ci_lower" in seg.columns
     assert "ci_upper" in seg.columns
     assert "p_value" in seg.columns
+
+
+def test_segmented_uplift_exposes_raw_and_holm_adjusted_p():
+    """Both the raw and Holm-adjusted p must be present, and the adjustment
+    must match statsmodels' Holm step-down over the segment family."""
+    df = _df_with_segments()
+    seg = segmented_uplift(df, segment_col="is_weekend")
+    assert "p_value_holm" in seg.columns
+    expected = multipletests(seg["p_value"].to_numpy(), method="holm")[1]
+    assert seg["p_value_holm"].to_numpy() == pytest.approx(expected, abs=1e-12)
+    # Holm never lowers a p-value and never exceeds 1.
+    assert (seg["p_value_holm"] >= seg["p_value"] - 1e-12).all()
+    assert (seg["p_value_holm"] <= 1.0 + 1e-12).all()
+    # With m=2 tests the smallest raw p is doubled (capped at 1).
+    smallest = seg["p_value"].idxmin()
+    assert seg.loc[smallest, "p_value_holm"] == pytest.approx(
+        min(1.0, 2 * seg.loc[smallest, "p_value"]), abs=1e-12
+    )
+
+
+def test_segmented_uplift_holm_skips_nan_p_values():
+    """A segment whose z-test degenerates (zero conversions in both arms →
+    NaN p) must stay NaN and not poison the Holm family."""
+    rows = []
+    # Segment 0: normal — control 5/50 vs treatment 10/50.
+    for i in range(5):
+        rows.append({"user_id": f"c{i}", "group": "control", "converted": 1, "seg": 0})
+    for i in range(45):
+        rows.append({"user_id": f"c{i+100}", "group": "control", "converted": 0, "seg": 0})
+    for i in range(10):
+        rows.append({"user_id": f"t{i}", "group": "treatment", "converted": 1, "seg": 0})
+    for i in range(40):
+        rows.append({"user_id": f"t{i+100}", "group": "treatment", "converted": 0, "seg": 0})
+    # Segment 1: degenerate — zero conversions in BOTH arms.
+    for i in range(20):
+        rows.append({"user_id": f"cz{i}", "group": "control", "converted": 0, "seg": 1})
+        rows.append({"user_id": f"tz{i}", "group": "treatment", "converted": 0, "seg": 1})
+    seg = segmented_uplift(pd.DataFrame(rows), segment_col="seg").set_index("segment")
+    assert pd.isna(seg.loc[1, "p_value_holm"])
+    # Family shrinks to the 1 valid test → adjusted == raw for segment 0.
+    assert seg.loc[0, "p_value_holm"] == pytest.approx(seg.loc[0, "p_value"], abs=1e-12)
 
 
 def test_segmented_uplift_empty_segment_handled():

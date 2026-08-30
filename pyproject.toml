@@ -8,3 +8,11 @@ select = ["E", "F", "I", "W", "UP"]
 [tool.black]
 line-length = 100
 target-version = ["py311"]
+
+[tool.pytest.ini_options]
+# Network-marked tests (live download of the source CSV) are skipped by
+# default; opt in with `pytest -m network`.
+addopts = '-m "not network"'
+markers = [
+    'network: hits the live GitHub data URL (skipped by default; run with `pytest -m network`)',
+]

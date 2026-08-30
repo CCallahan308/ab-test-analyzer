@@ -45,7 +45,7 @@ def _analyze(df: pd.DataFrame, alpha: float):
 def main() -> None:
     inject_theme()
 
-    df = load_clean_data()
+    df, drops = load_clean_data()
     alpha = st.sidebar.slider("Significance level (α)", 0.01, 0.10, 0.05, 0.01)
     st.sidebar.divider()
 
@@ -56,9 +56,11 @@ def main() -> None:
     decision = recommend_decision(
         p_value=stats["p_value"],
         absolute_lift=stats["absolute_lift"],
-        power=stats["power"],
+        power_vs_mde=stats["power_vs_mde"],
+        ci_lower=stats["ci_lower"],
         alpha=alpha,
         has_srm=srm["has_srm"],
+        min_worthwhile_effect=stats["min_worthwhile_effect"],
     )
 
     masthead(
@@ -68,10 +70,13 @@ def main() -> None:
         rows=f"{len(df):,}",
     )
 
-    # Data-quality callout — honest about cleanup + segment derivation.
+    # Data-quality callout — full cleanup accounting + segment derivation.
     insight(
-        f"**Data:** {len(df):,} users analyzed after cleanup "
-        f"(group/landing_page mismatches and duplicate exposures excluded). "
+        f"**Data:** {drops['start_rows']:,} raw rows → "
+        f"{drops['invalid_removed']:,} unparseable rows, "
+        f"{drops['mismatch_removed']:,} group/landing_page mismatches, and "
+        f"{drops['duplicate_removed']:,} duplicate user exposures removed → "
+        f"**{drops['final_rows']:,} users analyzed**. "
         f"Segments (weekday/weekend, business-hours/off) are **derived from exposure "
         f"timestamp** — the source dataset didn't capture them, so we built defensible "
         f"behavioral proxies (documented in the decision log).",
@@ -138,6 +143,7 @@ def render_results(summary, stats, decision, alpha):
     # Decision banner — the signature element.
     tone_map = {
         "ship": "good",
+        "below_practical": "warn",
         "dont_ship": "bad",
         "promising": "warn",
         "null": "info",
@@ -164,7 +170,11 @@ def render_results(summary, stats, decision, alpha):
                 "value": f"{stats['p_value']:.4f}",
                 "context": "significant" if stats["p_value"] < alpha else "not significant",
             },
-            {"label": "Statistical power", "value": f"{stats['power']:.0%}"},
+            {
+                "label": f"Power vs {stats['min_worthwhile_effect'] * 100:.0f}pp MDE",
+                "value": f"{stats['power_vs_mde']:.0%}",
+                "context": f"post-hoc {stats['post_hoc_power']:.0%} (not used)",
+            },
             {"label": "Cohen's h (effect)", "value": f"{stats['cohens_h']:.3f}"},
         ]
     )
@@ -225,8 +235,15 @@ def render_results(summary, stats, decision, alpha):
 def render_segments(df, alpha):
     section_header(
         "Segmented uplift",
-        eyebrow="Section 3",
-        subtitle="Did the treatment effect vary by segment?",
+        eyebrow="Section 3 · Exploratory — post-hoc subgroups",
+        subtitle="Did the treatment effect vary by segment? Hypothesis-generating only.",
+    )
+    insight(
+        "**Exploratory — post-hoc subgroups.** These segments were defined after the "
+        "experiment ran. p-values are shown raw AND Holm-adjusted across the segment "
+        "family, and **no treatment-by-segment interaction test was run** — treat any "
+        "pattern here as a hypothesis for a follow-up experiment, not a shipping decision.",
+        tone="warn",
     )
     seg_label = st.selectbox("Segment by", list(SEGMENT_OPTIONS.keys()))
     seg_col = SEGMENT_OPTIONS[seg_label]
@@ -258,22 +275,35 @@ def render_segments(df, alpha):
     fig = style_fig(fig, height=360, pct_y=False, show_legend=True)
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
-    # Lift-per-segment insight.
+    # Per-segment table — raw AND Holm-adjusted p side by side.
+    table = seg_df.copy()
+    table["segment"] = table["segment"].astype(str)
+    num_cols = [c for c in table.columns if c not in ("segment", "control_n", "treatment_n")]
+    table[num_cols] = table[num_cols].round(4)
+    table = table.rename(columns={"p_value": "p (raw)", "p_value_holm": "p (Holm-adjusted)"})
+    st.dataframe(table, use_container_width=True, hide_index=True)
+
+    # Lift-per-segment insight — exploratory framing, Holm-adjusted evidence.
     best = seg_df.loc[seg_df["absolute_lift"].idxmax()]
     worst = seg_df.loc[seg_df["absolute_lift"].idxmin()]
     if best["absolute_lift"] > 0 and worst["absolute_lift"] < 0:
         insight(
-            f"**Heterogeneous effect:** treatment helps segment **{best['segment']}** "
-            f"(lift {best['absolute_lift']:+.4f}) but hurts **{worst['segment']}** "
-            f"({worst['absolute_lift']:+.4f}). This is a personalization opportunity — "
-            "ship the variant only to the segment it helps.",
+            f"**Heterogeneous direction (exploratory):** treatment is up in segment "
+            f"**{best['segment']}** ({best['absolute_lift']:+.4f}, Holm-adjusted "
+            f"p={best['p_value_holm']:.3f}) and down in **{worst['segment']}** "
+            f"({worst['absolute_lift']:+.4f}, Holm-adjusted p={worst['p_value_holm']:.3f}).",
+            action=(
+                "Treat as a hypothesis for a targeted follow-up test — not a "
+                "personalization decision. These are post-hoc subgroups and no "
+                "interaction test was run."
+            ),
             tone="info",
         )
     else:
         insight(
             f"The effect is **directionally consistent** across segments "
             f"(range {worst['absolute_lift']:+.4f} to {best['absolute_lift']:+.4f}). "
-            f"No personalization signal — treat the overall result as the answer.",
+            f"No subgroup signal survives scrutiny — treat the overall result as the answer.",
             tone="info",
         )
 
@@ -284,26 +314,40 @@ def render_methodology(stats):
         eyebrow="Section 4",
         subtitle="The choices behind every number, and how to read each outcome.",
     )
-    section_header("Decision framework", eyebrow="The 5 outcome archetypes")
+    section_header("Decision framework", eyebrow="The 7 outcome archetypes")
     def_list(
         [
             (
                 "**Ship it**",
-                "p<α, lift>0, power≥80%. Strong evidence of a real positive effect. Ship.",
+                "p<α, CI lower bound > 0, lift ≥ the 1pp practical threshold, and "
+                "power vs the pre-specified MDE ≥ 80%. Real, big enough, trustworthy. Ship.",
+            ),
+            (
+                "**Below practical threshold**",
+                "p<α and the CI excludes zero, but the lift is smaller than the 1pp "
+                "minimum worthwhile effect. Real, yet too small to pay for itself — hold.",
             ),
             (
                 "**Promising (underpowered)**",
-                "p<α, lift>0, power<80%. Apparent lift but not enough traffic — collect more data.",
+                "p<α, lift>0, but the CI touches zero or power vs the MDE < 80%. "
+                "Suggestive and possibly inflated — collect more data.",
             ),
             (
                 "**Null — no difference**",
-                "p≥α, power≥80%. Adequately powered, no detectable difference. Iterate.",
+                "p≥α with ≥80% power vs the pre-specified MDE. The experiment could have "
+                "found a worthwhile win and didn't. A real null — iterate.",
             ),
             (
                 "**Inconclusive**",
-                "p≥α, power<80%. Couldn't detect an effect either way. Rerun with more traffic.",
+                "p≥α and power vs the MDE < 80%. Couldn't detect an effect either way. "
+                "Rerun with more traffic.",
             ),
             ("**Don't ship**", "p<α, lift<0. Strong evidence the variant is worse. Kill it."),
+            (
+                "**SRM — investigate**",
+                "Sample-ratio mismatch detected. The experiment is broken; trust nothing "
+                "until the cause is found.",
+            ),
         ]
     )
 
@@ -323,8 +367,15 @@ def render_methodology(stats):
                 "Effect-size measure for proportions — sample-size-independent.",
             ),
             (
-                "Power at observed effect",
-                "Probability we'd detect the observed effect at this n. <80% = underpowered.",
+                "Power vs the pre-specified MDE (decision-grade)",
+                f"Power to detect a {stats['min_worthwhile_effect'] * 100:.0f}pp absolute "
+                f"lift at the achieved n: {stats['power_vs_mde']:.0%}. This is the power "
+                "number decisions rest on.",
+            ),
+            (
+                "Post-hoc power (transparency only)",
+                f"Power at the observed effect: {stats['post_hoc_power']:.0%}. A monotone "
+                "transform of the p-value — reported for transparency, never used to decide.",
             ),
             (
                 "MDE (minimum detectable effect)",
@@ -335,6 +386,11 @@ def render_methodology(stats):
                 "Stricter than 0.05 — SRM tests have huge power at scale.",
             ),
             (
+                "Holm correction for subgroups",
+                "Segment p-values are Holm-adjusted across each segment family. The "
+                "subgroup section is exploratory/post-hoc; no interaction test was run.",
+            ),
+            (
                 "First-exposure dedup + mismatch drop",
                 "A user can only be in one arm; mismatches are data bugs.",
             ),
@@ -342,6 +398,24 @@ def render_methodology(stats):
                 "Derived segments",
                 "Source lacked device/country. Derived weekday/weekend + "
                 "business/off-hours from exposure time — surfaced in the data callout.",
+            ),
+        ]
+    )
+
+    section_header("Caveats", eyebrow="Read before acting")
+    def_list(
+        [
+            (
+                "Fixed-horizon readout — assumes no peeking",
+                "The p-value and CI are valid for ONE look at a completed test. This "
+                "analysis is a single readout of a finished 22-day experiment; monitored "
+                "or repeatedly-peeked tests need sequential (alpha-spending) boundaries.",
+            ),
+            (
+                "Novelty effects",
+                "Early treatment behavior can be biased by newness of the variant. "
+                "22 days covers 3 full weekly cycles, which mitigates — but does not "
+                "eliminate — novelty and primacy effects.",
             ),
         ]
     )

@@ -5,6 +5,18 @@ callout reads as one deliberate design, not a pile of defaults.
 """
 
 # --------------------------------------------------------------------------- #
+# Experimentation thresholds
+# --------------------------------------------------------------------------- #
+# Minimum worthwhile effect: the pre-specified smallest ABSOLUTE lift in
+# conversion rate (0.01 = 1 percentage point) that would justify shipping.
+# Justification: a sub-1pp conversion change would not cover the engineering,
+# QA, and ongoing maintenance cost of the new page for this product. Power is
+# computed against THIS fixed target ("power_vs_mde"), never against the
+# observed effect — post-hoc "observed power" is a monotone transform of the
+# p-value and adds no information, so it is reported but never drives decisions.
+MIN_WORTHWHILE_EFFECT = 0.01
+
+# --------------------------------------------------------------------------- #
 # Palette — a restrained "analyst" system: navy ink, one blue accent, and
 # semantic green/red/amber for good/bad/caution. Keys used by legacy code
 # (primary/positive/negative/neutral/muted/bg) are preserved.

@@ -8,7 +8,11 @@ Key methodology:
 - Two-proportion z-test (standard for binary conversion A/B tests).
 - Wald CI on the difference in proportions.
 - Cohen's h as effect size (standard for proportions).
-- Power computed from the observed effect size + sample size.
+- power_vs_mde: power to detect the PRE-SPECIFIED minimum worthwhile effect
+  (config.MIN_WORTHWHILE_EFFECT, 1pp absolute) at the achieved sample size.
+  This is the power number decisions rest on.
+- post_hoc_power: power at the observed effect size — a monotone transform
+  of the p-value, reported for transparency only, never used for decisions.
 - MDE: the smallest effect size this experiment could have detected at
   the chosen alpha + 80% power.
 - SRM: chi-square goodness-of-fit against the expected 50/50 split.
@@ -25,6 +29,8 @@ from statsmodels.stats.proportion import (
     proportion_effectsize,
     proportions_ztest,
 )
+
+from src.config import MIN_WORTHWHILE_EFFECT
 
 CONTROL = "control"
 TREATMENT = "treatment"
@@ -56,10 +62,12 @@ def conversion_summary(df: pd.DataFrame) -> dict:
 
 
 def statistical_results(df: pd.DataFrame, alpha: float = 0.05) -> dict:
-    """The full statistical panel: z-test, CI, effect size, power, MDE.
+    """The full statistical panel: z-test, CI, effect size, both powers, MDE.
 
     Two-sided throughout (more conservative; honest). All values returned
-    are plain floats so they render cleanly in a dashboard.
+    are plain floats so they render cleanly in a dashboard. `power_vs_mde`
+    is the decision-grade power (vs the pre-specified 1pp minimum worthwhile
+    effect); `post_hoc_power` is observed-effect power, transparency only.
     """
     s = conversion_summary(df)
     count = np.array([s["treatment_conversions"], s["control_conversions"]])
@@ -81,20 +89,35 @@ def statistical_results(df: pd.DataFrame, alpha: float = 0.05) -> dict:
         )
     except Exception:
         # Fall back to manual Wald if the statsmodels version differs.
-        pooled_se = math.sqrt(
+        # (Wald uses the UNpooled SE — each arm's variance at its own rate —
+        # unlike the pooled SE used inside the z-test statistic.)
+        unpooled_se = math.sqrt(
             s["treatment_cr"] * (1 - s["treatment_cr"]) / s["treatment_n"]
             + s["control_cr"] * (1 - s["control_cr"]) / s["control_n"]
         )
         z_crit = scipy_stats.norm.ppf(1 - alpha / 2)
-        ci_lo = s["absolute_lift"] - z_crit * pooled_se
-        ci_hi = s["absolute_lift"] + z_crit * pooled_se
+        ci_lo = s["absolute_lift"] - z_crit * unpooled_se
+        ci_hi = s["absolute_lift"] + z_crit * unpooled_se
 
     # Cohen's h (effect size for proportions).
     cohens_h = proportion_effectsize(s["treatment_cr"], s["control_cr"])
 
-    # Power: probability of detecting the observed effect at this n.
-    power = NormalIndPower().power(
+    # Post-hoc ("observed") power: probability of detecting the OBSERVED effect
+    # at this n. A monotone transform of the p-value — kept for transparency,
+    # but decisions must use power_vs_mde below.
+    post_hoc_power = NormalIndPower().power(
         abs(cohens_h), nobs1=s["treatment_n"], alpha=alpha, ratio=s["control_n"] / s["treatment_n"]
+    )
+
+    # Power vs the pre-specified minimum worthwhile effect: could this
+    # experiment, at its achieved n, detect a MIN_WORTHWHILE_EFFECT (1pp
+    # absolute) lift over the observed control rate? High power here + a
+    # non-significant p ⇒ a genuine, well-powered null.
+    h_mwe = proportion_effectsize(
+        min(1.0, s["control_cr"] + MIN_WORTHWHILE_EFFECT), s["control_cr"]
+    )
+    power_vs_mde = NormalIndPower().power(
+        abs(h_mwe), nobs1=s["treatment_n"], alpha=alpha, ratio=s["control_n"] / s["treatment_n"]
     )
 
     # MDE: smallest Cohen's h detectable at 80% power with this n.
@@ -118,7 +141,9 @@ def statistical_results(df: pd.DataFrame, alpha: float = 0.05) -> dict:
         "ci_lower": float(ci_lo),
         "ci_upper": float(ci_hi),
         "cohens_h": float(cohens_h),
-        "power": float(power),
+        "post_hoc_power": float(post_hoc_power),
+        "power_vs_mde": float(power_vs_mde),
+        "min_worthwhile_effect": float(MIN_WORTHWHILE_EFFECT),
         "mde": float(mde_h),
         "alpha": alpha,
     }

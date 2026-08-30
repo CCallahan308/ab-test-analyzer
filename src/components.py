@@ -130,7 +130,20 @@ def inject_theme() -> None:
     )
 
 
-def masthead(title: str, subtitle: str, as_of: str, rows: str) -> None:
+def masthead(
+    title: str,
+    subtitle: str,
+    as_of: str,
+    rows: str,
+    source: str = "Udacity A/B test",
+    unit: str = "users analyzed",
+) -> None:
+    """Render the dashboard masthead.
+
+    `source` and `unit` are parameterized because this component is shared
+    across all portfolio projects (P1=Superstore, P2=Online Retail,
+    P3=Udacity A/B, P4=IBM HR, P5=geospatial). Defaults to P3's labels.
+    """
     st.markdown(
         f"""
         <div class="masthead">
@@ -138,7 +151,7 @@ def masthead(title: str, subtitle: str, as_of: str, rows: str) -> None:
             <div class="title">{html.escape(title)}</div>
             <div class="subtitle">{html.escape(subtitle)}</div>
           </div>
-          <div class="meta">Source · Superstore orders<br>{rows} line items<br>
+          <div class="meta">Source · {html.escape(source)}<br>{rows} {html.escape(unit)}<br>
             Data as of <b>{as_of}</b></div>
         </div>
         """,
