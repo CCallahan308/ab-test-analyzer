@@ -12,3 +12,6 @@ data/processed/*
 *-final-review
 final-review*
 
+
+# CodeGraph local index (rebuilt per machine with `codegraph init`)
+.codegraph/
